@@ -6,7 +6,7 @@ mod run;
 mod target;
 
 use anstream::{eprintln, println};
-use anyhow::bail;
+use anyhow::{Context, bail};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use cnt_core::{Counters, Storage};
 use cnt_view::{Format, output, theme};
@@ -58,8 +58,9 @@ impl Cli {
 
 #[derive(Args)]
 pub(crate) struct Elf {
-    /// Path to the firmware ELF file. If omitted, the most recently built binary of the cargo project in the current
-    /// directory is used, or the ELF with the build id the target runs (target/, WW_ELF_PATH, ~/.cache/ww/elf)
+    /// Path to the firmware ELF file. If omitted, the ELF with the build id the target runs (WW_ELF_PATH,
+    /// ~/.cache/ww/elf, target/), found from the most recently built binary of the cargo project in the current
+    /// directory, or outside a cargo project from the ELFs added with `cnt elf add`
     elf_path: Option<PathBuf>,
 }
 
@@ -156,31 +157,12 @@ pub(crate) enum Command {
     Elf(ElfCommand),
 }
 
-impl Command {
-    fn elf(&self) -> Option<&Elf> {
-        match self {
-            Command::List(elf)
-            | Command::Read { elf, .. }
-            | Command::Run { elf, .. }
-            | Command::Tui { elf, .. }
-            | Command::Reset { elf, .. } => Some(elf),
-            Command::Elf(_) => None,
-        }
-    }
-}
-
 pub fn process_cmd(cmd: Command, format: Format) -> anyhow::Result<()> {
-    let Some(elf) = cmd.elf() else {
-        let Command::Elf(cmd) = cmd else {
-            unreachable!()
-        };
-        return elf_cmd::run(cmd);
-    };
-    let given = elf.given();
-    let mut elf_path = elf.resolve()?;
-    let mut counters = Counters::load_elf(&elf_path)?;
     match cmd {
-        Command::List(_) => {
+        Command::Elf(cmd) => elf_cmd::run(cmd)?,
+        Command::List(elf) => {
+            let elf_path = elf.resolve()?;
+            let counters = Counters::load_elf(&elf_path)?;
             if format == Format::Text {
                 cnt_view::list::list(&counters);
             } else {
@@ -190,17 +172,20 @@ pub fn process_cmd(cmd: Command, format: Format) -> anyhow::Result<()> {
         Command::Read {
             watch: true,
             interval,
+            elf,
             check,
             probe,
             log,
-            ..
         } => {
             if format == Format::Json {
                 bail!("--watch prints a stream of changes, use --format jsonl or text");
             }
-            let mut session = probe.attach(&elf_path)?;
-            let mut core = session.core(0)?;
-            checked(&mut core, &mut counters, &mut elf_path, given, check.force)?;
+            let Attached {
+                mut session,
+                mut counters,
+                elf_path,
+            } = attach(&elf, &probe, check.force)?;
+            let core = session.core(0)?;
             let defmt = log.reader(&elf_path);
             let mut source = ProbeSource::new(core, &counters, defmt);
             cnt_view::watch(
@@ -213,9 +198,9 @@ pub fn process_cmd(cmd: Command, format: Format) -> anyhow::Result<()> {
         Command::Run {
             tui,
             interval,
+            elf,
             probe,
             log,
-            ..
         } => {
             if tui && format != Format::Text {
                 bail!("The TUI only supports text output");
@@ -223,8 +208,10 @@ pub fn process_cmd(cmd: Command, format: Format) -> anyhow::Result<()> {
             if format == Format::Json {
                 bail!("run prints a stream of changes, use --format jsonl or text");
             }
+            let elf_path = elf.resolve()?;
+            let mut counters = Counters::load_elf(&elf_path)?;
             let defmt = log.reader(&elf_path);
-            let mut session = probe.attach(&elf_path)?;
+            let mut session = probe.attach(Some(&elf_path))?;
             // Runs the firmware just flashed, nothing to check
             run::flash_and_reset(&mut session, &elf_path, defmt.as_ref())?;
             keep_elf(&elf_path);
@@ -241,10 +228,15 @@ pub fn process_cmd(cmd: Command, format: Format) -> anyhow::Result<()> {
                 )?;
             }
         }
-        Command::Read { check, probe, .. } => {
-            let mut session = probe.attach(&elf_path)?;
-            let mut core = session.core(0)?;
-            checked(&mut core, &mut counters, &mut elf_path, given, check.force)?;
+        Command::Read {
+            elf, check, probe, ..
+        } => {
+            let Attached {
+                mut session,
+                mut counters,
+                elf_path,
+            } = attach(&elf, &probe, check.force)?;
+            let core = session.core(0)?;
             let mut source = ProbeSource::new(core, &counters, None);
             counters.read(&mut source)?;
             if format == Format::Text {
@@ -254,11 +246,17 @@ pub fn process_cmd(cmd: Command, format: Format) -> anyhow::Result<()> {
             }
         }
         Command::Reset {
-            bkp, check, probe, ..
+            bkp,
+            elf,
+            check,
+            probe,
         } => {
-            let mut session = probe.attach(&elf_path)?;
-            let mut core = session.core(0)?;
-            checked(&mut core, &mut counters, &mut elf_path, given, check.force)?;
+            let Attached {
+                mut session,
+                counters,
+                ..
+            } = attach(&elf, &probe, check.force)?;
+            let core = session.core(0)?;
             let mut source = ProbeSource::new(core, &counters, None);
             let hint = theme().hint;
             let mut done = vec![];
@@ -281,23 +279,70 @@ pub fn process_cmd(cmd: Command, format: Format) -> anyhow::Result<()> {
             }
         }
         Command::Tui {
-            check, probe, log, ..
+            elf,
+            check,
+            probe,
+            log,
         } => {
             if format != Format::Text {
                 bail!(
                     "The TUI only supports text output, use `cnt read --format json|jsonl` instead"
                 );
             }
-            let mut session = probe.attach(&elf_path)?;
-            let mut core = session.core(0)?;
-            checked(&mut core, &mut counters, &mut elf_path, given, check.force)?;
+            let Attached {
+                mut session,
+                mut counters,
+                elf_path,
+            } = attach(&elf, &probe, check.force)?;
+            let core = session.core(0)?;
             let defmt = log.reader(&elf_path);
             let mut source = ProbeSource::new(core, &counters, defmt);
             cnt_view::tui(&mut counters, &mut source, "")?;
         }
-        Command::Elf(_) => unreachable!(),
     }
     Ok(())
+}
+
+/// A target attached to, with the ELF to decode its counters.
+struct Attached {
+    session: probe_rs::Session,
+    counters: Counters,
+    elf_path: PathBuf,
+}
+
+/// Attach to the target and pick the ELF to decode it with: the ELF given or the newest one under `target/`, checked
+/// against the target's build id ([`checked`]); without either, the stored ELF with the target's build id
+/// ([`target::identify`]).
+fn attach(elf: &Elf, probe: &ProbeOptions, force: bool) -> anyhow::Result<Attached> {
+    match elf.resolve() {
+        Ok(mut elf_path) => {
+            let mut counters = Counters::load_elf(&elf_path)?;
+            let mut session = probe.attach(Some(&elf_path))?;
+            checked(
+                &mut session.core(0)?,
+                &mut counters,
+                &mut elf_path,
+                elf.given(),
+                force,
+            )?;
+            Ok(Attached {
+                session,
+                counters,
+                elf_path,
+            })
+        }
+        Err(no_project_elf) => {
+            let mut session = probe.attach(None)?;
+            let elf_path = target::identify(&mut session.core(0)?)
+                .with_context(|| format!("{no_project_elf}"))?;
+            let counters = Counters::load_elf(&elf_path)?;
+            Ok(Attached {
+                session,
+                counters,
+                elf_path,
+            })
+        }
+    }
 }
 
 /// [`target::check_firmware`], switching to the ELF with the target's build id if it found one.

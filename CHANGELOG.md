@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `read`, `tui` and `reset` without an ELF work outside a cargo project: the target's build id picks a stored ELF.
+
 ## [0.5.3] - 2026-11-07
 
 - docs: internal references removed

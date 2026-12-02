@@ -12,6 +12,10 @@
 //!    single ELFs or release archives;
 //! 3. the binaries under the cargo project's `target/` directory, the one with that build id.
 //!
+//! Over a probe the build id is read from flash where an ELF keeps its note, so a starting ELF is needed: the one
+//! given, the newest under `target/`, or, outside a cargo project, each place a stored ELF keeps it
+//! ([`stored_note_locations`]).
+//!
 //! A device that reports no build id (firmware without the note) gets the newest binary under `target/`, with a
 //! warning that it can't be checked.
 
@@ -99,7 +103,9 @@ pub(crate) fn build_id_of(elf: &File) -> Option<Vec<u8>> {
 
 /// Where the build id note is in target memory: between the `__build_id_start` and `__build_id_end` symbols the
 /// firmware's `memory.x` defines, or the `.note.gnu.build-id` section if it is allocated.
-pub(crate) fn note_location(elf: &File) -> Option<Buffer> {
+pub(crate) fn note_location<'data, R: object::ReadRef<'data>>(
+    elf: &File<'data, R>,
+) -> Option<Buffer> {
     let symbol = |name: &str| {
         elf.symbols()
             .find(|s| s.name() == Ok(name))
@@ -185,6 +191,48 @@ pub fn find(id: &[u8]) -> Option<PathBuf> {
             .into_iter()
             .find(|p| has_build_id(p, id))
     })
+}
+
+/// Most ELFs [`stored_note_locations`] opens, the newest first.
+pub const STORED_ELFS_SCANNED_MAX: usize = 64;
+
+/// Where the ELFs in [`elf_dirs`] keep their build id note in target memory, each place once, from the newest ELFs
+/// first. Without an ELF to start from, a probe reads the target's flash at these to learn its build id.
+pub fn stored_note_locations() -> Vec<Buffer> {
+    note_locations_in(&elf_dirs(), STORED_ELFS_SCANNED_MAX)
+}
+
+/// [`stored_note_locations`] of the `*.elf` files in `dirs`, opening at most `elfs_max` of them, the newest first.
+pub fn note_locations_in(dirs: &[PathBuf], elfs_max: usize) -> Vec<Buffer> {
+    let mut elfs: Vec<(SystemTime, PathBuf)> = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "elf"))
+        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
+        .collect();
+    elfs.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    let mut locations: Vec<Buffer> = Vec::new();
+    for (_, path) in elfs.into_iter().take(elfs_max) {
+        let Some(note) = note_location_of_file(&path) else {
+            continue;
+        };
+        if !locations
+            .iter()
+            .any(|l| l.addr == note.addr && l.size == note.size)
+        {
+            locations.push(note);
+        }
+    }
+    locations
+}
+
+/// [`note_location`] of an ELF file, reading only the parts it needs.
+fn note_location_of_file(path: &Path) -> Option<Buffer> {
+    let cache = object::ReadCache::new(std::fs::File::open(path).ok()?);
+    note_location(&File::parse(&cache).ok()?)
 }
 
 fn has_build_id(path: &Path, id: &[u8]) -> bool {
@@ -571,6 +619,23 @@ mod tests {
             parse_build_id_note(section.data().unwrap()),
             Some(id.as_slice())
         );
+    }
+
+    #[test]
+    fn stored_note_locations_each_place_once_and_bounded() {
+        let a = tmp_dir("notes-a");
+        let b = tmp_dir("notes-b");
+        std::fs::write(a.join("one.elf"), FIXTURE).unwrap();
+        std::fs::write(b.join("two.elf"), FIXTURE).unwrap();
+        std::fs::write(b.join("not-an-elf.elf"), b"text").unwrap();
+        std::fs::write(b.join("other.bin"), FIXTURE).unwrap();
+        let note = note_location(&File::parse(FIXTURE).unwrap()).unwrap();
+
+        let found = note_locations_in(&[a.clone(), b.clone()], STORED_ELFS_SCANNED_MAX);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].addr, found[0].size), (note.addr, note.size));
+        assert!(note_locations_in(&[a, b], 0).is_empty());
+        assert!(note_locations_in(&[tmp_dir("notes-none").join("missing")], 8).is_empty());
     }
 
     fn tmp_dir(name: &str) -> PathBuf {

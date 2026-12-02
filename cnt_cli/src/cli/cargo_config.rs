@@ -17,27 +17,30 @@ pub struct ConfigChip {
 
 /// Search cargo config files for a probe-rs or cnt runner with `--chip`.
 ///
-/// The current directory and its ancestors are searched first, as cargo does. Then the ancestors of the ELF file,
-/// including `<ancestor>/<ELF name>/` to cover workspaces where the firmware crate has its own `.cargo/config.toml`.
-pub fn find_chip(elf_path: &Path) -> Option<ConfigChip> {
-    let elf_path = std::path::absolute(elf_path).unwrap_or_else(|_| elf_path.to_path_buf());
-    let elf_name = elf_path.file_stem();
+/// The current directory and its ancestors are searched first, as cargo does. Then the ancestors of the ELF file if
+/// there is one, including `<ancestor>/<ELF name>/` to cover workspaces where the firmware crate has its own
+/// `.cargo/config.toml`.
+pub fn find_chip(elf_path: Option<&Path>) -> Option<ConfigChip> {
+    let elf_path = elf_path.map(|p| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
 
     let mut dirs = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
         dirs.extend(cwd.ancestors().map(Path::to_path_buf));
     }
-    for dir in elf_path.ancestors().skip(1) {
-        dirs.push(dir.to_path_buf());
-        if let Some(name) = elf_name {
-            dirs.push(dir.join(name));
+    if let Some(elf_path) = &elf_path {
+        let elf_name = elf_path.file_stem();
+        for dir in elf_path.ancestors().skip(1) {
+            dirs.push(dir.to_path_buf());
+            if let Some(name) = elf_name {
+                dirs.push(dir.join(name));
+            }
         }
     }
 
     for dir in dirs {
         for file in ["config.toml", "config"] {
             let path = dir.join(".cargo").join(file);
-            if let Some(chip) = chip_from_file(&path, &elf_path) {
+            if let Some(chip) = chip_from_file(&path, elf_path.as_deref()) {
                 return Some(ConfigChip { chip, path });
             }
         }
@@ -45,7 +48,7 @@ pub fn find_chip(elf_path: &Path) -> Option<ConfigChip> {
     None
 }
 
-fn chip_from_file(path: &Path, elf_path: &Path) -> Option<String> {
+fn chip_from_file(path: &Path, elf_path: Option<&Path>) -> Option<String> {
     let content = std::fs::read_to_string(path).ok()?;
     let config: toml::Table = match content.parse() {
         Ok(config) => config,
@@ -69,7 +72,7 @@ fn chip_from_file(path: &Path, elf_path: &Path) -> Option<String> {
     // A target triple matching the ELF location (target/<triple>/<profile>/) wins over cfg(...) keys
     if let Some((_, chip)) = chips
         .iter()
-        .find(|(key, _)| elf_path.components().any(|c| c.as_os_str() == *key))
+        .find(|(key, _)| elf_path.is_some_and(|p| p.components().any(|c| c.as_os_str() == *key)))
     {
         return Some(chip.clone());
     }

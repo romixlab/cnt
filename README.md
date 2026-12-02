@@ -44,6 +44,8 @@ Library crates can count per instance, see [Instance counters](#instance-counter
   * To read once: `cnt read --chip <CHIP> <PATH_TO_ELF>`
   * To run TUI: `cnt tui --chip <CHIP> <PATH_TO_ELF>`
   * `<PATH_TO_ELF>` can be omitted when running inside the firmware project, the most recently built binary is used.
+    Outside a cargo project `read`, `tui` and `reset` find the ELF by the build id the target runs, among the ELFs added
+    with `cnt elf add` (see below).
   * Probe and target are selected the same way as in probe-rs: `--chip`, `--probe VID:PID[:SERIAL]`, `--protocol`,
     `--speed`, `--connect-under-reset`, `--chip-description-path`, or the matching `PROBE_RS_*` environment variables.
     If multiple probes are connected and `--probe` is not given, you will be asked to pick one.

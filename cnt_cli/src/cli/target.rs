@@ -69,6 +69,48 @@ impl Source for ProbeSource<'_> {
     }
 }
 
+/// Most bytes read from the target for one build id note; a GNU note with a SHA-1 id is 36.
+const NOTE_SIZE_MAX: u64 = 256;
+
+/// The stored ELF of the firmware the target runs, for when no ELF was given and no cargo project has one.
+///
+/// The target's flash is read at each place a stored ELF keeps its build id note ([`elf::stored_note_locations`]),
+/// and the ELF with the build id found there is used.
+pub fn identify(core: &mut Core) -> anyhow::Result<PathBuf> {
+    let mut unknown_id = None;
+    for note in elf::stored_note_locations() {
+        if note.size > NOTE_SIZE_MAX {
+            continue;
+        }
+        let mut bytes = vec![0u8; note.size as usize];
+        // A place that only another chip has is not readable here: the target runs none of those ELFs
+        if core.read(note.addr, &mut bytes).is_err() {
+            continue;
+        }
+        let Some(id) = parse_build_id_note(&bytes) else {
+            continue;
+        };
+        if let Some(found) = elf::find_in_dirs(id, &elf::elf_dirs()) {
+            let (hint, path) = (theme().hint, theme().path);
+            eprintln!(
+                "{hint}Using ELF{hint:#} {path}{}{path:#} {hint}with the target's build id {}{hint:#}",
+                found.display(),
+                elf::hex(id)
+            );
+            return Ok(found);
+        }
+        unknown_id = Some(elf::hex(id));
+    }
+    match unknown_id {
+        Some(id) => bail!(
+            "No stored ELF has the target's build id {id}. Pass the ELF, or add it with `cnt elf add`"
+        ),
+        None => bail!(
+            "The target keeps no build id where a stored ELF keeps its own. Pass the ELF, or add it with `cnt elf add`"
+        ),
+    }
+}
+
 /// Check that the target runs the firmware of the ELF, by reading the build id note from its flash where the ELF
 /// keeps it.
 ///

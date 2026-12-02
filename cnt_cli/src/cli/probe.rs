@@ -43,7 +43,7 @@ pub(crate) struct ProbeOptions {
 
 impl ProbeOptions {
     /// Open the selected probe and attach to the selected target.
-    pub fn attach(&self, elf_path: &Path) -> anyhow::Result<Session> {
+    pub fn attach(&self, elf_path: Option<&Path>) -> anyhow::Result<Session> {
         let registry = self.registry()?;
         let target = self.target_selector(&registry, elf_path)?;
         let mut probe = self.open_probe()?;
@@ -99,7 +99,7 @@ impl ProbeOptions {
     fn target_selector(
         &self,
         registry: &Registry,
-        elf_path: &Path,
+        elf_path: Option<&Path>,
     ) -> anyhow::Result<TargetSelector> {
         if let Some(chip) = &self.chip {
             return Ok(TargetSelector::Specified(
