@@ -392,7 +392,7 @@ pub fn add(path: &Path, dir: &Path) -> anyhow::Result<(Vec<Added>, Vec<String>)>
     let tar = if bytes.starts_with(ZSTD_MAGIC) {
         decompress_capped(
             bytes.as_slice(),
-            MAX_DECOMPRESSED_ARCHIVE,
+            ARCHIVE_DECOMPRESSED_BYTES_MAX,
             &path.display().to_string(),
         )?
     } else {
@@ -427,10 +427,10 @@ const ELF_MAGIC: &[u8] = b"\x7fELF";
 const ZSTD_MAGIC: &[u8] = &[0x28, 0xb5, 0x2f, 0xfd];
 /// A release archive this big is not firmware: refuse rather than let a crafted `.tar.zst` decompress without
 /// bound (RUSTSEC-2026-0344).
-const MAX_DECOMPRESSED_ARCHIVE: u64 = 512 * 1024 * 1024;
+const ARCHIVE_DECOMPRESSED_BYTES_MAX: u64 = 512 * 1024 * 1024;
 
-/// Zstd-decompresses `reader`, stopping with an error once past `max` bytes: a cap of our own, on top of
-/// ruzstd's per-block limit, against a crafted input unpacking far past what a release archive could be.
+/// Zstd-decompresses `reader`, stopping with an error once past `max` bytes: a cap on top of ruzstd's
+/// per-block limit, against a crafted input unpacking far past what a release archive could be.
 fn decompress_capped<R: Read>(reader: R, max: u64, context: &str) -> anyhow::Result<Vec<u8>> {
     let mut decoder =
         ruzstd::decoding::StreamingDecoder::new(reader).map_err(|e| anyhow!("{context}: {e}"))?;
