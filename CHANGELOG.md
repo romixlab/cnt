@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `cnt_core`: `ruzstd` 0.9.1 (RUSTSEC-2026-0344) plus our own 512 MiB cap on a release archive's decompressed size.
+
 ## [0.5.4] - 2026-12-02
 
 ### Fixed

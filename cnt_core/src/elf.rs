@@ -390,12 +390,11 @@ pub fn add(path: &Path, dir: &Path) -> anyhow::Result<(Vec<Added>, Vec<String>)>
         return Ok((added, skipped));
     }
     let tar = if bytes.starts_with(ZSTD_MAGIC) {
-        let mut tar = vec![];
-        ruzstd::decoding::StreamingDecoder::new(bytes.as_slice())
-            .map_err(|e| anyhow!("{}: {e}", path.display()))?
-            .read_to_end(&mut tar)
-            .with_context(|| format!("Failed to decompress {}", path.display()))?;
-        tar
+        decompress_capped(
+            bytes.as_slice(),
+            MAX_DECOMPRESSED_ARCHIVE,
+            &path.display().to_string(),
+        )?
     } else {
         bytes
     };
@@ -426,6 +425,32 @@ pub fn add(path: &Path, dir: &Path) -> anyhow::Result<(Vec<Added>, Vec<String>)>
 
 const ELF_MAGIC: &[u8] = b"\x7fELF";
 const ZSTD_MAGIC: &[u8] = &[0x28, 0xb5, 0x2f, 0xfd];
+/// A release archive this big is not firmware: refuse rather than let a crafted `.tar.zst` decompress without
+/// bound (RUSTSEC-2026-0344).
+const MAX_DECOMPRESSED_ARCHIVE: u64 = 512 * 1024 * 1024;
+
+/// Zstd-decompresses `reader`, stopping with an error once past `max` bytes: a cap of our own, on top of
+/// ruzstd's per-block limit, against a crafted input unpacking far past what a release archive could be.
+fn decompress_capped<R: Read>(reader: R, max: u64, context: &str) -> anyhow::Result<Vec<u8>> {
+    let mut decoder =
+        ruzstd::decoding::StreamingDecoder::new(reader).map_err(|e| anyhow!("{context}: {e}"))?;
+    let mut out = vec![];
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let n = decoder
+            .read(&mut chunk)
+            .with_context(|| format!("Failed to decompress {context}"))?;
+        if n == 0 {
+            return Ok(out);
+        }
+        out.extend_from_slice(&chunk[..n]);
+        if out.len() as u64 > max {
+            bail!(
+                "{context} decompresses past {max} bytes, refusing as a likely decompression bomb"
+            );
+        }
+    }
+}
 
 /// The most recently built binary of the cargo project in the current directory, see [`target_binaries`].
 pub fn newest_target_binary() -> anyhow::Result<PathBuf> {
@@ -701,6 +726,17 @@ mod tests {
         assert_eq!(std::fs::read(&added[0].path).unwrap(), FIXTURE);
         assert_eq!(find_in_dirs(&id, &[store]), Some(added[0].path.clone()));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn decompression_past_the_cap_is_refused() {
+        let data = vec![0u8; 1024 * 1024];
+        let zst = ruzstd::encoding::compress_to_vec(
+            data.as_slice(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        let err = decompress_capped(zst.as_slice(), 1024, "test").unwrap_err();
+        assert!(err.to_string().contains("decompresses past 1024 bytes"));
     }
 
     #[test]
