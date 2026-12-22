@@ -8,7 +8,6 @@ edition = "2024"
 rust-version = "1.88"
 authors = ["Roman Isaikin <romix.lab@gmail.com>"]
 license = "MIT"
-description = "When logging is not an option - count"
 repository = "https://github.com/romixlab/cnt"
 
 [workspace.dependencies]
