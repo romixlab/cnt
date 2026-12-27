@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `cnt`: a counter out of bounds is ignored instead of a panic (debug assertion in debug builds), which saves flash.
 - `cnt`: firmware with counters needs `cnt.x` to link (except with rustc 1.88), instead of panicking when it counts.
 
 ## [0.5.5] - 2026-12-12
