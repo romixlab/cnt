@@ -6,7 +6,7 @@ default:
 
 # Tests of the workspace; `--changed`: only the crates changed against main and those that depend on them
 test *flags:
-    {{ if flags == "--changed" { "changedtests run" } else { just_executable() + " test-all " + flags } }}
+    {{ if flags == "--changed" { "if command -v changedtests >/dev/null; then changedtests run; else " + just_executable() + " test-all; fi" } else { just_executable() + " test-all " + flags } }}
 
 # All tests of the workspace, doctests included
 test-all *flags:
