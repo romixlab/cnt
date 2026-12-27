@@ -8,13 +8,29 @@ use std::{env, fs};
 
 const TARGET: &str = "thumbv7em-none-eabihf";
 
-const COUNTERS: &str = "cnt::cnt!(loops: u32); cnt::cnt!(bytes: u64 += 5);";
-const INSTANCE: &str =
-    "static CNT: cnt::Counters<Event> = cnt::counters!(Event, x); feed(Some(&CNT));";
+const COUNTERS: &str = "
+    cnt::cnt!(loops: u32);
+    cnt::cnt!(bytes: u64 += 5);
+";
+const INSTANCE: &str = "
+    #[derive(cnt::Count)]
+    enum Event { Loop }
+    static CNT: cnt::Counters<Event> = cnt::counters!(Event, x);
+    CNT.count(Event::Loop);
+";
 /// Uses the crate, e.g. through a library with optional counters, but has none.
-const NO_COUNTERS: &str = "feed(None);";
+const NO_COUNTERS: &str = "
+    #[derive(cnt::Count)]
+    enum Event { Loop }
+    fn feed(counters: Option<&'static cnt::Counters<Event>>) {
+        if let Some(counters) = counters {
+            counters.count(Event::Loop);
+        }
+    }
+    feed(None);
+";
 
-/// `BODY` is replaced with one of the above.
+/// `BODY` is replaced with one of the above. None has a warning, so that this also builds where warnings are denied.
 const MAIN: &str = r#"
 #![no_std]
 #![no_main]
@@ -22,17 +38,6 @@ const MAIN: &str = r#"
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     loop {}
-}
-
-#[derive(cnt::Count)]
-enum Event {
-    A,
-}
-
-fn feed(counters: Option<&'static cnt::Counters<Event>>) {
-    if let Some(counters) = counters {
-        counters.count(Event::A);
-    }
 }
 
 #[unsafe(no_mangle)]
