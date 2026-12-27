@@ -239,6 +239,19 @@ pub(crate) fn counter_marker_attrs(storage: Storage, symbol: &str) -> TokenStrea
     marker_attrs(storage.section(), symbol)
 }
 
+/// Reference to a symbol only `cnt.x` defines: firmware with a counter does not link without the script.
+///
+/// It is in a section that `cnt.x` does not load, so it takes no memory. Host builds do not use `cnt.x`. With rustc 1.88
+/// the linker drops the unused static, and firmware links without the script.
+pub(crate) fn require_linker_script() -> TokenStream {
+    quote! {
+        #[cfg(target_os = "none")]
+        #[used]
+        #[unsafe(link_section = ".cnt_linker_script")]
+        static CNT_LINKER_SCRIPT: &u8 = &::cnt::__cnt_x_missing_add_link_arg_Tcnt_x;
+    }
+}
+
 fn json_escape(string: &str) -> String {
     let mut escaped = String::new();
     for c in string.chars() {

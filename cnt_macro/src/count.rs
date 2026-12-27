@@ -2,7 +2,7 @@
 
 use crate::symbol::{
     CallSite, Field, Severity, Storage, Ty, counter_marker_attrs, instance_symbols, layout_symbol,
-    marker_attrs,
+    marker_attrs, require_linker_script,
 };
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;
@@ -209,10 +209,12 @@ pub(crate) fn counters(args: TokenStream, storage: Storage) -> syn::Result<Token
         instance_symbols(&args.name.to_string(), storage, &CallSite::here());
     let slots_attrs = counter_marker_attrs(storage, &slots_symbol);
     let info_attrs = marker_attrs(INSTANCE_SECTION, &info_symbol);
+    let require_linker_script = require_linker_script();
     let storage = storage.tokens();
 
     Ok(quote! {
         {
+            #require_linker_script
             // One byte per word, its address in the counters section is the index of the first word
             #slots_attrs
             static SLOTS: [u8; <#ty as ::cnt::Count>::WORDS] = [0; <#ty as ::cnt::Count>::WORDS];

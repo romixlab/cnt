@@ -1,6 +1,9 @@
 //! `cnt!`, `cnt_if!`, `bkp_cnt!` and `bkp_cnt_if!`: call-site counters.
 
-use crate::symbol::{CallSite, Field, Severity, Storage, Ty, counter_marker_attrs, counter_symbol};
+use crate::symbol::{
+    CallSite, Field, Severity, Storage, Ty, counter_marker_attrs, counter_symbol,
+    require_linker_script,
+};
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
@@ -134,6 +137,7 @@ fn increment(args: &CounterArgs, storage: Storage) -> syn::Result<TokenStream> {
     };
     let symbol = counter_symbol(&field, &group, &CallSite::here());
     let attrs = counter_marker_attrs(storage, &symbol);
+    let require_linker_script = require_linker_script();
     let words = ty.words();
     let storage_tokens = storage.tokens();
 
@@ -163,6 +167,7 @@ fn increment(args: &CounterArgs, storage: Storage) -> syn::Result<TokenStream> {
                 // `#[used]` keeps the counter in the ELF even if the increment is optimized out
                 #attrs
                 static CNT_MARKER: [u8; #words] = [0; #words];
+                #require_linker_script
                 static CNT_INDEX: ::cnt::Index = ::cnt::Index::new();
                 CNT_INDEX.get(CNT_MARKER.as_ptr(), #words, ::cnt::Storage::#storage_tokens)
             },
