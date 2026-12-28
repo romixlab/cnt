@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-28
+
 ### Changed
 
 - `cnt`: a counter out of bounds is ignored instead of a panic (debug assertion in debug builds), which saves flash.
